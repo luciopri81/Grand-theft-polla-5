@@ -2107,7 +2107,7 @@ function rumble(weak,strong,ms){try{pad?.vibrationActuator?.playEffect('dual-rum
   if(lastInput==='touch'&&strong>.4)navigator.vibrate?.(Math.min(ms,80))}catch(e){}}
 function setInput(k){if(lastInput===k)return;lastInput=k;document.body.dataset.input=k}
 const locked=v=>v.locked&&got.size<stars.length;
-const stepVehicle=d=>{const n=VEHICLES.length;let i=vehIdx;do i=(i+d+n)%n;while(locked(VEHICLES[i]));selectVehicle(i)};
+const stepVehicle=d=>{const n=VEHICLES.length;let i=vehIdx;do i=(i+d+n)%n;while(locked(VEHICLES[i])||(typeof shopOwned==='function'&&!shopOwned(VEHICLES[i])));selectVehicle(i)};
 const stepColor=d=>{if(!VEHICLES[vehIdx].paint)setColor((color+d+COLORS.length)%COLORS.length)};
 function stepCategory(d){const i=CATS.findIndex(c=>c[0]===VEHICLES[vehIdx].cat);pickCategory(CATS[(i+d+CATS.length)%CATS.length][0])}
 function readInput(dt){
@@ -2466,7 +2466,7 @@ function step(dt){
     /* abolladuras y chispas donde fue el golpe */
     if(!body.dead&&body.impact>4&&body.hit&&T-lastDent>.2){lastDent=T;addDent(vehMeshes(vehIdx).data,body.hit,body.impact);
       for(let k=0;k<14;k++)puffs.push({p:body.hit.at.slice(),v:[(Math.random()-.5)*9,Math.random()*5,(Math.random()-.5)*9],age:0,life:.35+Math.random()*.25,size:.14,kind:5})}
-    if(foot)body.impact=0;
+    if(foot){if(body.impact>3)body.bumped=body.impact;body.impact=0}
     if(body.impact>3){crash(body.impact);rumble(clamp(body.impact/15,.2,1),clamp(body.impact/12,.2,1),220);body.damage=Math.min(ev&&ev.def.g===0?.35:1,body.damage+(body.impact-3)/45)}
     else if(body.slip>.4&&Math.random()<dt*12)rumble(body.slip*.4,0,90);
     if(open)stepTraffic(dt);checkStars();if(!foot)checkLap(dt);updateEvent(dt);accionStep(dt);
@@ -3106,10 +3106,10 @@ function blast(at,source){
   const d=flat(at,focus());boom(clamp(1-d/220,.08,1));shake=Math.max(shake,clamp(1.2-d/45,0,1));if(d<40)rumble(1,1,350);
   for(const v of vehicles()){const b=v.body;if(b===source)continue;const dist=V.len(V.sub(b.p,at));if(dist>10)continue;
     const k=1-dist/10,n=V.norm(V.sub(b.p,at));
-    if(v.type==='parked'){const o=promote(v.ref);o.body.v=V.add(o.body.v,[n[0]*9*k,4*k,n[2]*9*k]);o.hp-=75*k;if(o.hp<=0)o.fuse=.25+Math.random()*.3;continue}
+    if(v.type==='parked'){const o=promote(v.ref);o.body.v=V.add(o.body.v,[n[0]*9*k,4*k,n[2]*9*k]);o.hp-=75*k;if(o.crit||o.hp<=0&&typeof toCritical!=='function')o.fuse=.25+Math.random()*.3;else if(o.hp<=0)toCritical(o);continue}
     if(v.type==='traffic'&&!v.ref.phys){v.body=toWreck(v.ref)}
     const t=v.body,m=Math.min(1,1800/t.m);t.v=V.add(t.v,[n[0]*10*k*m,5*k*m,n[2]*10*k*m]);t.w=V.add(t.w,[n[2]*2*k*m,(Math.random()-.5)*2,-n[0]*2*k*m]);
-    const r=v.type==='body'?body:v.ref;if(!r.dead){r.hp=(r.hp??100)-75*k;if(r.hp<=0)r.fuse=.25+Math.random()*.3}}
+    const r=v.type==='body'?body:v.ref;if(!r.dead){r.hp=(r.hp??100)-75*k;if(r.crit&&k>.15||r.hp<=0&&typeof toCritical!=='function')r.fuse=.25+Math.random()*.3;else if(r.hp<=0)toCritical(r)}}
   for(const o of props3d){const dist=V.len(V.sub(o.p,at));if(dist>10)continue;const k=1-dist/10,n=V.norm(V.sub(o.p,at));
     o.v=V.add(o.v,[n[0]*14*k,9*k,n[2]*14*k]);o.w=V.add(o.w,[Math.random()*6-3,Math.random()*6-3,Math.random()*6-3]);o.awake=true;o.rest=0}
   for(const m of peds)if(m.cop&&!m.down&&flat(m.p,at)<8)knockPed(m);
@@ -3159,6 +3159,7 @@ function aimAssist(o,d){
   const test=p=>{const v=V.sub(p,o),l=V.len(v);if(l<2||l>70)return;const n=V.mul(v,1/l),c=V.dot(n,d);if(c>bc&&rayWorld(o,n,l)>=l-.5){bc=c;best=n}};
   for(const m of peds)if(m.cop&&!m.down)test([m.p[0],m.p[1]+1.15,m.p[2]]);
   if(!best)for(const v of vehicles())if(!isDead(v))test([v.body.p[0],v.body.p[1],v.body.p[2]]);
+  if(!best&&typeof netTargets==='function')for(const c of netTargets())test(c.body.p.slice());
   return best||d;
 }
 function muzzle(){
@@ -3177,9 +3178,10 @@ function shoot(){
   else for(let i=0;i<w.pellets;i++){
     const r=castRay(camPos,spread(),w.range,skip),d=V.sub(r.at,from),l=V.len(d);
     tracers.push({a:from,d:V.mul(d,1/(l||1)),l,t:.06});
-    if(puffs.length<420)for(let k=0;k<(r.hit?4:2);k++)puffs.push({p:r.at.slice(),v:[(Math.random()-.5)*5,Math.random()*3,(Math.random()-.5)*5],age:0,life:.18+Math.random()*.15,size:.09,kind:r.hit?.veh?5:1,g:9});
+    if(puffs.length<420)for(let k=0;k<(r.hit?4:2);k++)puffs.push({p:r.at.slice(),v:[(Math.random()-.5)*5,Math.random()*3,(Math.random()-.5)*5],age:0,life:.18+Math.random()*.15,size:.09,kind:r.hit?.veh||r.hit?.remote?5:1,g:9});
     if(r.hit?.veh){damageVehicle(r.hit.veh,w.dmg);const ref=r.hit.veh.ref;
       if(r.hit.veh.type==='traffic'&&!ref.dead)ref.panic=8;addHeat(ref.kind==='cop'?5:1.4)}
+    else if(r.hit?.remote)netShootCar(r.hit.remote,w.dmg);
     else if(r.hit?.ped){const m=r.hit.ped;m.hp-=w.dmg*1.6;addHeat(3);if(m.hp<=0)knockPed(m)}
   }
   puffs.push({p:from.slice(),v:[0,0,0],age:0,life:.07,size:.22,kind:5});
@@ -3192,7 +3194,7 @@ function setWeapon(i){if(!foot)return;weapon=(i+WEAPONS.length)%WEAPONS.length;r
 function stepShots(dt){
   for(const s of shots){const step=s.v*dt,r=castRay(s.p,s.d,step);s.life-=dt;
     if(r.t<step||s.life<=0){s.done=true;const at=r.at;
-      if(r.hit?.veh){damageVehicle(r.hit.veh,160)}
+      if(r.hit?.veh){damageVehicle(r.hit.veh,160)}else if(r.hit?.remote)netShootCar(r.hit.remote,160);
       blast(at,null);continue}
     s.p=r.at;if(puffs.length<420)puffs.push({p:s.p.slice(),v:[0,.5,0],age:.1,life:.6,size:.25,kind:0})}
   shots=shots.filter(s=>!s.done);
@@ -3553,7 +3555,7 @@ function netReceive(id,m){
   const last=p.buf[p.buf.length-1];
   if(last&&m.ts<=last.ts)return; /* paquete viejo o desordenado */
   const cars=(Array.isArray(m.v)?m.v.slice(0,NET_CARS):[]).filter(netCarValid);
-  p.buf.push({ts:m.ts,f:!!m.f,s:m.f?m.s:null,v:cars});
+  p.buf.push({ts:m.ts,f:!!m.f,s:m.f?m.s:null,v:cars,r:m.r,k:m.k});
   for(const v of cars)netOwnership(id,v);
   if(p.buf.length>30)p.buf.shift();
 }
@@ -3733,7 +3735,7 @@ function netTick(){
   if(net.role==='guest'){netSend(net.host,{t:'s',m:netMyState()});return}
   if(net.role!=='host')return;
   const all=[[net.peer.id,netMyState()]];
-  for(const[id,p]of net.players){const s=p.buf[p.buf.length-1];if(s)all.push([id,{ts:s.ts,c:p.color,f:s.f?1:0,s:s.s,v:s.v}])}
+  for(const[id,p]of net.players){const s=p.buf[p.buf.length-1];if(s)all.push([id,{ts:s.ts,c:p.color,f:s.f?1:0,s:s.s,v:s.v,r:s.r,k:s.k}])}
   for(const[id,conn]of net.conns)netSend(conn,{t:'w',p:all.filter(e=>e[0]!==id)});
 }
 function netFreeColor(){const used=new Set([net.myColor,...[...net.conns.values()].map(c=>c.color)]);for(let i=0;i<NET_COLORS.length;i++)if(!used.has(i))return i;return 0}
@@ -3746,7 +3748,8 @@ function netAccept(conn){
     if(d.t==='s')netReceive(conn.peer,d.m);
     else if(d.t==='claim')netHostClaim(conn,d.id);
     else if(d.t==='hit')netHostHit(d.id,d.d);
-    else if(d.t==='bump')netHostBump(conn,d)});
+    else if(d.t==='bump')netHostBump(conn,d);
+    else if(typeof netCombat==='function')netCombat(conn,d)});
   const gone=()=>{net.conns.delete(conn.peer);netDrop(conn.peer);netUi()};
   conn.on('close',gone);conn.on('error',gone);
 }
@@ -3789,6 +3792,7 @@ function netJoin(raw){
     conn.on('data',d=>{
       if(net.peer!==peer||!d)return;
       if(d.t==='npc')netNpcReceive(d);
+      else if((d.t==='vhit'||d.t==='fx')&&typeof netCombat==='function')netCombat(null,d);
       else if(d.t==='grant')netGranted(d);
       else if(d.t==='deny'){net.pending=null;toast('Ese auto ya no está disponible')}
       else if(d.t==='welcome'){net.myColor=(d.c>>>0)%NET_COLORS.length;netTrafficOff();
@@ -3824,7 +3828,7 @@ function netNpcSend(){
   const spots=netPlayerSpots();
   const list=traffic.map(c=>[npcNear(c,spots),c]).filter(e=>e[0]<NPC_RADIUS).sort((a,b)=>a[0]-b[0]).slice(0,NPC_MAX)
     .map(([,c])=>{const q=c.q,v=c.phys?V.len(c.phys.v):c.v;
-      return[npcId(c),c.idx,npcColor(c.dead?c.tint0||c.tint:c.tint),+c.x.toFixed(2),+c.y.toFixed(2),+c.z.toFixed(2),...netR(q,4),+v.toFixed(1),c.dead?1:0]});
+      return[npcId(c),c.idx,npcColor(c.dead?c.tint0||c.tint:c.tint),+c.x.toFixed(2),+c.y.toFixed(2),+c.z.toFixed(2),...netR(q,4),+v.toFixed(1),c.dead?1:c.hp<=0?2:0]});
   const msg={t:'npc',ts:performance.now(),T:+T.toFixed(2),c:list};
   for(const conn of net.conns.values())netSend(conn,msg);
 }
@@ -3844,10 +3848,10 @@ function netNpcReceive(m){
     if(!netNums(e.slice?.(3),9)||!VEHICLES[e[1]])continue;
     const[id,idx,col,x,y,z,qx,qy,qz,qw,v,dead]=e;
     let c=have.get(id);
-    if(!c)c={nid:id,idx,x,y,z,q:[qx,qy,qz,qw],yaw:0,v,spin:0,knock:[0,0],max:0,hp:100,buf:[],burnt:!!dead,body:makeBody(VEHICLES[idx])};
-    c.tint=dead?NPC_BURNT:hex(col);
-    if(dead&&!c.burnt){c.burnt=true;c.burn=12;c.dead=true;blast([x,y,z],null)}
-    c.burnt=!!dead;c.dead=!!dead;c.hp=dead?0:100;c.fuse=0;
+    if(!c)c={nid:id,idx,x,y,z,q:[qx,qy,qz,qw],yaw:0,v,spin:0,knock:[0,0],max:0,hp:100,buf:[],burnt:dead===1,body:makeBody(VEHICLES[idx])};
+    c.tint=dead===1?NPC_BURNT:hex(col);
+    if(dead===1&&!c.burnt){c.burnt=true;c.burn=12;c.dead=true;blast([x,y,z],null)}
+    c.burnt=dead===1;c.dead=dead===1;c.crit=dead===2;c.hp=dead?0:100;c.fuse=0;
     c.buf.push({ts:m.ts,p:[x,y,z],q:[qx,qy,qz,qw],v});if(c.buf.length>12)c.buf.shift();
     next.push(c);
   }
@@ -4390,7 +4394,7 @@ function uiPad(p,dt,root){
   if(press(1)||press(9)){uiBack(root);pn.swallow=true}
   else if(press(0)&&pn.el){
     /* en el garaje, confirmar sobre el vehículo ya elegido lo genera y sale */
-    if(pn.el.classList.contains('card')){const i=+pn.el.dataset.i;if(locked(VEHICLES[i]))pn.el.click();else{if(i!==vehIdx)pn.el.click();closeMenu();pn.swallow=true}}
+    if(pn.el.classList.contains('card')){const i=+pn.el.dataset.i;if(locked(VEHICLES[i]))pn.el.click();else{if(i!==vehIdx)pn.el.click();if(typeof shopOwned==='function'&&!shopOwned(VEHICLES[i]))uiFocus($('bBuy'));else{closeMenu();pn.swallow=true}}}
     else{const tab=pn.el.classList.contains('tab');pn.el.click();if(tab)uiFocus($('cards').querySelector('.sel'))}
     if(!uiRoot())pn.swallow=true;
   }
@@ -5839,6 +5843,415 @@ document.addEventListener('fullscreenchange',()=>{resize();const b=$('bFull');if
   const b=document.createElement('button');b.id='bFull';b.textContent='⛶ Pantalla completa';b.onclick=fsToggle;$('opts').append(b);
 }
 netButtons();
+</script>
+<script>
+/* ======== hub.js ======== */
+'use strict';
+/* ===== Menú principal con pestañas y tienda de vehículos ===== */
+
+const HUB_KEY='isla-motor-tienda-v1';
+const SHOP_FREE=['sedan','clasico','scooter'];
+const hub={owned:new Set(SHOP_FREE),last:'sedan',vol:1,saved:null};
+try{const s=JSON.parse(localStorage.getItem(HUB_KEY)||'{}');(s.owned||[]).forEach(id=>hub.owned.add(id));
+  if(s.last&&hub.owned.has(s.last))hub.last=s.last;if([1,.66,.33].includes(s.vol))hub.vol=s.vol}catch(e){}
+function hubSave(){try{localStorage.setItem(HUB_KEY,JSON.stringify({owned:[...hub.owned],last:hub.last,vol:hub.vol}))}catch(e){}}
+const vehIndex=id=>VEHICLES.findIndex(v=>v.id===id);
+/* el especial de las estrellas no se vende: se gana */
+const shopOwned=v=>v.locked?!locked(v):hub.owned.has(v.id);
+/* precio según potencia y velocidad máxima; lo que vuela o navega cuesta más */
+function shopPrice(v){
+  const k=v.type==='plane'||v.type==='heli'?1.2:v.type==='boat'?1.1:1;
+  return clamp(Math.round(v.vmax*Math.sqrt(v.hp)*.6*k/100)*100,500,15000);
+}
+const lastIdx=()=>Math.max(0,vehIndex(hub.last));
+function hubEnsureOwned(){if(body&&!shopOwned(VEHICLES[vehIdx]))selectVehicle(lastIdx())}
+
+/* mirar un vehículo sin comprarlo es solo una vista previa: al salir volvés al tuyo */
+const _hubSelect=selectVehicle;
+selectVehicle=function(i,at){
+  if(!body){if(!shopOwned(VEHICLES[i])){i=lastIdx();at=[3.4,200,Math.PI]}}
+  else if(menu==='garage'&&!ev){
+    if(shopOwned(VEHICLES[i]))hub.saved=null;
+    else if(!hub.saved)hub.saved={body,idx:vehIdx,color,manual:body.manual};
+  }
+  _hubSelect(i,at);
+  if(!ev&&shopOwned(VEHICLES[i])){hub.last=VEHICLES[i].id;hubSave()}
+};
+function hubRestore(){
+  const s=hub.saved;if(!s)return;hub.saved=null;
+  body=s.body;vehIdx=s.idx;color=s.color;resetDents();vdApply();setVehicleUI(body.spec);setManual(s.manual);camPos=null;save();updateGarage();
+}
+const _hubSaveGame=save;
+save=function(){
+  if(!body||shopOwned(VEHICLES[vehIdx]))return _hubSaveGame();
+  const i=vehIdx;vehIdx=lastIdx();_hubSaveGame();vehIdx=i; /* un auto robado o de prueba no se guarda como propio */
+};
+function shopBuy(){
+  const v=VEHICLES[vehIdx];if(shopOwned(v)||v.locked||!pay(shopPrice(v)))return;
+  hub.owned.add(v.id);hub.last=v.id;hub.saved=null;hubSave();save();updateGarage();beep([660,880,1320]);toast('¡Compraste '+v.name+'!');
+}
+
+const _hubGarageUi=updateGarage;
+updateGarage=function(){
+  _hubGarageUi();
+  for(const c of $('cards').children){const o=VEHICLES[+c.dataset.i];if(o.locked)continue;
+    const own=shopOwned(o);c.style.opacity=own?1:.72;
+    c.innerHTML=own?`<b>${o.name}</b><small>${o.desc}</small><i class="tag ok">✓ Tuyo</i>`:`<b>🔒 ${o.name}</b><small>${o.desc}</small><i class="tag">$${shopPrice(o)}</i>`}
+  const v=VEHICLES[vehIdx],b=$('bBuy');if(!b)return;
+  const sell=!shopOwned(v)&&!v.locked,need=sell?shopPrice(v)-ex.money:0;
+  b.hidden=!sell;b.textContent=sell?'Comprar · $'+shopPrice(v)+(need>0?' (te faltan $'+need+')':''):'';
+  $('bDrive').textContent=hub.saved?'Volver sin comprar':'¡Conducir!';
+  $('shopWallet').textContent='💵 $'+ex.money;
+};
+
+/* los demás jugadores siguen viendo tu vehículo equipado mientras mirás la tienda */
+const _hubCars=netMyCars;
+let hubNetCar=null;
+netMyCars=function(){
+  const out=_hubCars();
+  if(hub.saved&&hubNetCar&&out.length)out[0]=hubNetCar;else if(!hub.saved)hubNetCar=out[0]||null;
+  return out;
+};
+
+const _hubClose=closeMenu,_hubRecover=recover,_hubGarage=openGarage,_hubEndEvent=endEvent;
+closeMenu=function(){const a=$('ajustes');if(a)a.hidden=true;_hubClose();hubRestore();hubTabs()};
+recover=function(){_hubRecover();hubEnsureOwned()};
+endEvent=function(){_hubEndEvent();hubEnsureOwned()};
+openGarage=function(){
+  const dead=body?.dead,a=$('ajustes');if(a)a.hidden=true;
+  _hubGarage();if(dead)hubEnsureOwned();hubTabs();
+};
+
+/* ---- pestañas ---- */
+const HUB_TABS=['tienda','online','opciones'];
+const hubTab=()=>net.open?'online':menu==='garage'?'tienda':menu==='opciones'?'opciones':null;
+function hubTabs(){
+  const bar=$('hubtabs');if(!bar)return;
+  const t=hubTab();bar.hidden=!t;document.body.classList.toggle('hub',!!t);
+  for(const b of bar.querySelectorAll('[data-tab]')){b.classList.toggle('sel',b.dataset.tab===t);
+    if(b.dataset.tab==='online')b.textContent=(isOffline()?'📴':'🌐')+' Online'}
+}
+function hubOpen(tab){
+  if(ev){openEvents();return}
+  if(tab===hubTab())return;
+  if(net.open)netCloseMenu();
+  if(tab==='tienda')openGarage();
+  else if(tab==='online')netOpenMenu();
+  else{if(menu)closeMenu();try{document.exitPointerLock?.()}catch(e){}hideOverlays();menu='opciones';document.body.classList.add('menu');$('ajustes').hidden=false;$('ajustes').scrollTop=0}
+  hubTabs();
+}
+const _hubOpenNet=netOpenMenu,_hubCloseNet=netCloseMenu,_hubNetUi=netUi,_hubCreate=netCreate;
+/* sin internet la pestaña se abre igual, con los botones apagados */
+netOpenMenu=function(){
+  if(menu)closeMenu();try{document.exitPointerLock?.()}catch(e){}
+  net.open=true;$('net').hidden=false;netUi();hubTabs();
+  if(isOffline())netStatus(OFF_MSG);else if($('netStatus').textContent===OFF_MSG)netStatus('');
+};
+netCloseMenu=function(){_hubCloseNet();hubTabs()};
+netUi=function(){_hubNetUi();
+  const off=isOffline();for(const id of['netCreateBtn','netJoinBtn','netInput']){const e=$(id);if(e)e.disabled=off}
+  $('bOnline')?.classList.toggle('room',!!net.role)};
+/* si el servidor de salas no contesta, se avisa en vez de quedar esperando */
+netCreate=function(tries){
+  _hubCreate(tries);const peer=net.peer;
+  if(peer)setTimeout(()=>{if(net.peer===peer&&!net.code)netLeave('El servidor de salas no responde. Podés seguir jugando solo.')},20000);
+};
+addEventListener('online',()=>{netUi();netStatus('');hubTabs()});
+addEventListener('offline',()=>{netUi();netStatus(OFF_MSG);hubTabs()});
+
+/* ---- mando y teclado ---- */
+const _hubRoot=uiRoot,_hubBack=uiBack,_hubRead=readInput,_hubStep=step,_hubSound=updateSound;
+uiRoot=()=>menu==='opciones'&&!net.open?$('ajustes'):_hubRoot();
+uiBack=function(root){if(root.id==='ajustes')closeMenu();else _hubBack(root)};
+let hubLT=false,hubRT=false;
+readInput=function(dt){
+  const p=getPad();
+  if(p){const lt=(p.buttons[6]?.value||0)>.5,rt=(p.buttons[7]?.value||0)>.5,t=hubTab(),d=t?(rt&&!hubRT?1:0)-(lt&&!hubLT?1:0):0;
+    hubLT=lt;hubRT=rt;
+    if(d){setInput('pad');hubOpen(HUB_TABS[(HUB_TABS.indexOf(t)+d+3)%3]);padPrev=p.buttons.map(b=>b.pressed);return neutral()}}
+  return _hubRead(dt);
+};
+step=function(dt){
+  _hubStep(dt);
+  if(hub.saved&&menu!=='garage')hubRestore();
+  if(!ev&&!hub.saved&&shopOwned(VEHICLES[vehIdx])&&hub.last!==VEHICLES[vehIdx].id){hub.last=VEHICLES[vehIdx].id;hubSave()}
+  hubTabs();
+};
+updateSound=function(h){_hubSound(h);if(snd)snd.master.gain.setTargetAtTime(muted||document.hidden?0:.5*hub.vol,ac.currentTime,.05)};
+addEventListener('keydown',e=>{if(menu!=='opciones'||net.open)return;e.stopImmediatePropagation();if(e.code==='Escape')closeMenu()},true);
+
+addEventListener('DOMContentLoaded',()=>{
+  const css=document.createElement('style');css.textContent=`
+#hubtabs{position:fixed;left:0;right:0;top:0;z-index:8;display:flex;gap:5px;justify-content:center;padding:calc(6px + env(safe-area-inset-top)) 6px 6px;background:#080a0ef2;border-bottom:1px solid #ffffff22}
+#hubtabs[hidden]{display:none}
+#hubtabs button{flex:1 1 0;max-width:170px;padding:9px 4px;font-size:13px;font-weight:800;touch-action:manipulation}
+#hubtabs button.sel{background:#ffb020;color:#141414;border-color:#ffb020}
+#hubtabs #hubClose{flex:0 0 42px}
+#garage{max-height:calc(100% - 56px - env(safe-area-inset-top))}
+#garage h1{display:none}
+#shopHead{display:flex;justify-content:space-between;font-weight:800;text-shadow:0 1px 3px #000}#shopWallet{color:#6dff8a}
+.tag{font-style:normal;font-weight:800;font-size:12px;color:#ffb020}.tag.ok{color:#6dff8a}
+#bBuy{background:#6dff8a;color:#0d1a10;border:0;font-weight:800}
+#bDrive,#bBuy{padding:10px 16px}
+#ajustes{position:fixed;inset:0;z-index:4;display:flex;overflow-y:auto;touch-action:pan-y;background:#080a0ee6;padding:calc(64px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom))}
+#ajustes[hidden]{display:none}
+#ajustes .exbox button{padding:11px}
+#ajustes #help{max-height:none}
+body.hub #net{padding-top:calc(64px + env(safe-area-inset-top));z-index:7}
+body.hub #netCloseBtn{display:none}
+#netCreateBtn:disabled,#netJoinBtn:disabled,#netInput:disabled{opacity:.4}
+#bOnline:not(.room){display:none!important}`;
+  document.head.appendChild(css);
+  const make=(tag,id,text,fn)=>{const e=document.createElement(tag);e.id=id;e.textContent=text;if(fn)e.onclick=fn;return e};
+  const bar=make('div','hubtabs','');bar.hidden=true;
+  for(const[t,label]of[['tienda','🛒 Tienda'],['online','🌐 Online'],['opciones','⚙️ Opciones']]){const b=make('button','tab-'+t,label,()=>hubOpen(t));b.dataset.tab=t;bar.appendChild(b)}
+  bar.appendChild(make('button','hubClose','✕',()=>{if(net.open)netCloseMenu();else closeMenu()}));
+  document.body.appendChild(bar);
+  /* la tienda es el garaje de siempre, con dinero y botón de compra */
+  const head=make('div','shopHead','');head.innerHTML='<span>🛒 Tienda y garaje</span><span id="shopWallet"></span>';document.querySelector('#garage .wrap').prepend(head);
+  const buy=make('button','bBuy','',shopBuy);buy.hidden=true;$('bDrive').before(buy);
+  /* las opciones que estaban en el garaje pasan a su pestaña */
+  const box=make('div','ajustes','');box.hidden=true;const inner=document.createElement('div');inner.className='exbox';box.appendChild(inner);document.body.appendChild(box);
+  const volTxt=()=>'🔊 Volumen: '+Math.round(hub.vol*100)+'%';
+  inner.append(make('button','bUnstick','↺ Enderezar / destrabar vehículo',()=>{closeMenu();respawn()}),
+    make('button','bVol',volTxt(),()=>{hub.vol=hub.vol===1?.66:hub.vol===.66?.33:1;hubSave();initAudio();$('bVol').textContent=volTxt()}));
+  for(const id of['bSound','bHelp','help','bEventsG','bSecretos','bAuto','bAids','bQual','bFull','bClimaG']){const e=$(id);if(e)inner.appendChild(e)}
+  $('bHelp').textContent='🎮 Ver controles y mando';
+  $('bOnlineG')?.remove();
+  $('bGarage').textContent='☰ Menú';
+  for(const p of document.querySelectorAll('#help p'))p.textContent=p.textContent.replace('Start garaje','Start menú (LT/RT cambian de pestaña)').replace('G garaje','G menú');
+  netUi();updateGarage&&body&&updateGarage();
+});
+</script>
+<script>
+/* ======== combate.js ======== */
+'use strict';
+/* ===== Combate vehicular: acompañante que dispara, estado crítico y explosión ===== */
+
+const nowMs=()=>performance.now();
+const vec=a=>Array.isArray(a)&&a.length===3&&a.every(n=>typeof n==='number'&&isFinite(n)&&Math.abs(n)<1e5);
+let ride=null,knockT=0,hurtBlock=false,shotSeq=0,ghosts=[];
+
+/* =================== 1. Estado crítico =================== */
+const CRIT_GRACE=700; /* el golpe que lo dejó al límite no lo hace explotar */
+const entryBody=r=>r===body?body:r.body;
+function toCritical(r){
+  if(r.dead||r.crit)return;
+  r.crit=true;r.critT=nowMs();r.hp=0;r.fuse=0;
+  if(r===body){body.damage=1;toast('🔥 ¡Estado crítico! Un golpe más y explota');beep([300,200,300])}
+  else if(r.body){r.body.damage=1;r.body.crit=true}
+}
+const critReady=r=>r.crit&&!r.dead&&nowMs()-r.critT>CRIT_GRACE;
+const _cbDamage=damageVehicle;
+damageVehicle=function(v,dmg){
+  /* en la sala, el tráfico lo decide el anfitrión; en las pruebas y carreras rigen sus reglas */
+  if(ev||(netGuest()&&v.type==='traffic'))return _cbDamage(v,dmg);
+  if(isDead(v))return;
+  if(v.type==='parked'){const o=promote(v.ref);v={type:'other',body:o.body,ref:o}}
+  const r=v.type==='body'?body:v.ref;
+  if(r.crit){if(critReady(r))explodeVehicle(v);return}
+  if(dmg<150&&(r.hp??100)-dmg<=0){toCritical(r);return} /* un cohete directo sigue volándolo de una */
+  _cbDamage(v,dmg);
+};
+/* mantiene la marca al día (choques, reparaciones, vehículos que cambian de dueño) */
+function critSync(){
+  const hurt=body.damage>=.999||(body.hp??100)<=0;
+  if(!body.dead&&hurt){if(!body.crit)toCritical(body)}else body.crit=false;
+  for(const o of others){const h=!o.dead&&((o.hp??100)<=0||o.body.damage>=.999);if(h&&!o.crit)toCritical(o);else if(!h)o.crit=false;o.body.crit=o.crit}
+  if(!netGuest())for(const c of traffic){const h=!c.dead&&(c.hp??100)<=0;if(h&&!c.crit){c.crit=true;c.critT=nowMs()}else if(!h)c.crit=false}
+}
+/* cualquier choque con un vehículo en crítico lo hace explotar */
+function critCrashes(){
+  const hit=Math.max(body.impact||0,body.bumped||0);body.bumped=0;
+  if(critReady(body)&&hit>3)explodeVehicle({type:'body',body,ref:body});
+  for(const o of others){if(critReady(o)&&o.body.impact>3)explodeVehicle({type:'other',body:o.body,ref:o});o.body.impact=0}
+  for(const c of traffic)if(c.phys){if(critReady(c)&&c.phys.impact>3)explodeVehicle({type:'traffic',body:c.phys,ref:c});c.phys.impact=0}
+  /* si embisto el vehículo crítico de otro jugador, se lo aviso a su dueño */
+  if(net.role&&!foot&&body.impact>3)for(const{car}of netCars())
+    if(car.crit&&!car.dead&&Math.hypot(car.body.p[0]-body.p[0],car.body.p[2]-body.p[2])<(car.body.spec.l+body.spec.l)/2+1.2){body.impact=0;netShootCar(car,20)}
+}
+/* humo negro y llamas saliendo del motor */
+function critFire(dt){
+  const f=focus(),list=[];
+  if(body.crit&&!body.dead)list.push(body);
+  for(const o of others)if(o.crit&&!o.dead)list.push(o.body);
+  for(const c of traffic)if(c.crit&&!c.dead)list.push(trafficBody(c));
+  for(const{car}of netCars())if(car.crit&&!car.dead)list.push(car.body);
+  for(const b of list){
+    const d=Math.hypot(b.p[0]-f[0],b.p[2]-f[2]);if(d>160||puffs.length>370)continue;
+    const s=b.spec,at=()=>local(b,(Math.random()-.5)*s.w*.5,s.h*.62-s.comH,s.l*.3+(Math.random()-.5)*.5),v=b.v||[0,0,0];
+    if(Math.random()<dt*14)puffs.push({p:at(),v:[v[0]*.5+(Math.random()-.5),1.8+Math.random(),v[2]*.5+(Math.random()-.5)],age:0,life:1.4+Math.random()*.6,size:.55+Math.random()*.3,kind:4});
+    if(Math.random()<dt*42)puffs.push({p:at(),v:[v[0]*.8,1+Math.random()*1.2,v[2]*.8],age:0,life:.22+Math.random()*.2,size:.12+Math.random()*.14,kind:Math.random()<.7?10:5});
+    if(d<30&&Math.random()<dt*9)fxBurst(900+Math.random()*1800,.09*(1-d/30),.05); /* crepitar */
+  }
+}
+
+/* =================== 2. Explosión =================== */
+const _cbBlast=blast;
+blast=function(at,source){
+  _cbBlast(at,source);
+  const d=flat(at,focus());
+  for(let i=0;i<10&&puffs.length<430;i++)puffs.push({p:[at[0]+(Math.random()-.5)*2,at[1]+Math.random(),at[2]+(Math.random()-.5)*2],v:[(Math.random()-.5)*3,3+Math.random()*3,(Math.random()-.5)*3],age:0,life:2+Math.random(),size:1+Math.random(),kind:4});
+  const flash=$('flash');
+  if(flash&&d<70){flash.style.transition='none';flash.style.opacity=(.75*(1-d/70)).toFixed(2);void flash.offsetWidth;flash.style.transition='opacity .45s';flash.style.opacity=0}
+  if(d<120)fxBurst(240,.6*(1-d/120),.9);
+  if(foot&&!ride){const dist=V.len(V.sub([foot.p[0],foot.p[1]+1,foot.p[2]],at));if(dist<9)knockT=Math.max(knockT,.6+1.2*(1-dist/9))}
+};
+/* derribado: queda en el suelo un momento sin moverse ni disparar */
+const _cbDrawMan=drawMan;
+drawMan=function(out,set,p,yaw,walk,amp,aimPitch,gunIdx,fall=0){
+  let k=0;
+  if(foot&&p===foot.p)k=knockT;else for(const q of net.players.values())if(q.pos===p){k=q.knocked||0;break}
+  if(k>0){fall=Math.min(1,k*3);aimPitch=null;gunIdx=null}
+  _cbDrawMan(out,set,p,yaw,walk,amp,aimPitch,gunIdx,fall);
+};
+
+/* =================== 3. Acompañante =================== */
+function carById(id){
+  if(body.net&&!body.gone&&body.net.id===id)return{body,dead:body.dead};
+  const o=others.find(o=>o.body.net?.id===id);if(o)return{body:o.body,dead:o.dead};
+  for(const{car}of netCars())if(car.id===id)return car;
+  return null;
+}
+/* asoma por la ventanilla del lado al que apunta; en moto va atrás */
+function seatPos(b,side){
+  const s=b.spec;
+  if(s.type==='moto'||s.open&&s.w<1.6)return local(b,0,.3-s.comH,-.55);
+  return local(b,side*Math.max(.35,s.w/2-.16),s.h*.8-1.32-s.comH,-.2);
+}
+function seatCar(){
+  if(!foot||ride||!net.role||ev)return null;
+  let best=null,bd=2.9;
+  for(const{car}of netCars()){if(!car.driving||car.dead||V.len(car.body.v)>7)continue;const d=netDistance(car.body);if(d<bd){bd=d;best=car}}
+  return best;
+}
+function board(car){
+  stopDance();ride={id:car.id,side:1,yaw:yawOf(car.body.q)};
+  foot.p=seatPos(car.body,1);foot.yaw=foot.face=ride.yaw;foot.pitch=-.05;foot.vy=0;camPos=null;
+  toast('Vas de acompañante: apuntá y disparás desde la ventanilla');
+}
+function unboard(force){
+  if(!ride)return true;
+  const car=carById(ride.id);
+  if(car&&!force&&V.len(car.body.v)>12){toast('Esperá a que frene un poco');return false}
+  ride=null;if(!foot)return true;
+  if(car){const b=car.body,y=yawOf(b.q),w=(b.spec.w/2+.8)*(foot.side||1),x=b.p[0]+Math.cos(y)*w,z=b.p[2]-Math.sin(y)*w;
+    foot.p=[x,Math.max(-.5,groundH(x,z,b.p[1]+1)),z]}
+  foot.vy=0;foot.vx=foot.vz=0;camPos=null;return true;
+}
+const _cbUse=useVehicle,_cbStepFoot=stepFoot,_cbPush=netPushFoot,_cbLeave=leaveFoot,_cbHurt=hurt,_cbNetLeave=netLeave;
+useVehicle=function(){
+  if(menu||downT>0||knockT>0)return;
+  if(ride){unboard();return}
+  const car=seatCar();
+  if(car){const n=netNearest();if(!n||netDistance(car.body)<netDistance(n.body)){board(car);return}}
+  _cbUse();
+};
+leaveFoot=function(){ride=null;knockT=0;_cbLeave()};
+netLeave=function(message){unboard(true);ghosts=[];_cbNetLeave(message)};
+hurt=function(d){if(!hurtBlock)_cbHurt(d)};
+netPushFoot=function(){if(!ride)_cbPush()};
+stepFoot=function(dt){
+  if(!foot)return _cbStepFoot(dt);
+  if(knockT>0){knockT-=dt;fireT=Math.max(fireT,.2);const x=foot.p[0],z=foot.p[2];_cbStepFoot(dt);if(foot){foot.p[0]=x;foot.p[2]=z;foot.speed=0;foot.amp=0;foot.vx=foot.vz=0}return}
+  if(!ride)return _cbStepFoot(dt);
+  let car=carById(ride.id);
+  if(!car){unboard(true);toast('El vehículo ya no está');return _cbStepFoot(dt)}
+  if(car.dead){ /* explotó con vos adentro */
+    foot.side=ride.side;unboard(true);foot.vy=4.5;knockT=1.8;_cbHurt(45);return _cbStepFoot(dt)}
+  const yaw=yawOf(car.body.q);foot.yaw+=Math.atan2(Math.sin(yaw-ride.yaw),Math.cos(yaw-ride.yaw));ride.yaw=yaw;
+  const rel=Math.sin(foot.yaw-yaw);if(Math.abs(rel)>.2)ride.side=rel>0?1:-1;
+  foot.side=ride.side;foot.p=seatPos(car.body,ride.side);foot.vy=0;foot.vx=foot.vz=0;
+  stopDance();hurtBlock=true;_cbStepFoot(dt);hurtBlock=false; /* apuntar y disparar; el asiento manda sobre la posición */
+  if(!foot||!ride)return;
+  foot.p=seatPos(car.body,ride.side);foot.vy=0;foot.walk=0;foot.amp=0;foot.speed=Math.min(1.9,V.len(car.body.v));foot.face=foot.yaw;
+};
+
+/* =================== 4. Red =================== */
+/* vehículos de otros a los que se puede disparar: nunca el que me lleva */
+function netTargets(){return net.role?netCars().map(e=>e.car).filter(c=>!c.dead&&c.id!==ride?.id):[]}
+const _cbRay=castRay;
+castRay=function(o,d,max,skip=0){
+  const res=_cbRay(o,d,max,skip);
+  for(const c of netTargets()){const b=c.body;if(Math.hypot(b.p[0]-o[0],b.p[2]-o[2])>res.t+8)continue;
+    for(const[x,y,z,r]of spheres(b)){const t=raySphere(o,d,local(b,x,y,z),r);if(t>skip&&t<res.t){res.t=t;res.hit={remote:c};res.at=V.add(o,V.mul(d,t))}}}
+  return res;
+};
+function netOut(msg,except){
+  if(net.role==='guest')netSend(net.host,msg);
+  else if(net.role==='host')for(const c of net.conns.values())if(c!==except)netSend(c,msg);
+}
+/* el daño lo aplica el dueño del vehículo */
+function netShootCar(car,dmg){netOut({t:'vhit',id:car.id,d:dmg})}
+function netCombat(from,d){
+  if(d.t==='vhit'&&typeof d.id==='string'&&d.d>0){
+    const mine=body.net&&!body.gone&&body.net.id===d.id,o=!mine&&others.find(o=>o.body.net?.id===d.id);
+    if(mine||o){netNoHeat=true;try{damageVehicle(mine?{type:'body',body,ref:body}:{type:'other',body:o.body,ref:o},Math.min(200,d.d))}finally{netNoHeat=false}}
+    else if(from)netOut(d,from);
+  }else if(d.t==='fx'){
+    if(from)netOut(d,from);
+    if(d.k==='t'&&vec(d.a)&&Array.isArray(d.e)){
+      const w=WEAPONS[d.w];if(!w)return;
+      for(const p of d.e.slice(0,10)){if(!vec(p))continue;const v=V.sub(p,d.a),l=V.len(v);
+        if(tracers.length<60)tracers.push({a:d.a,d:V.mul(v,1/(l||1)),l,t:.08});
+        if(puffs.length<400)puffs.push({p,v:[0,1,0],age:0,life:.18,size:.12,kind:5})}
+      const dist=flat(d.a,focus());if(dist<90){fxBurst(2600,.35*(1-dist/90),.12);puffs.push({p:d.a.slice(),v:[0,0,0],age:0,life:.07,size:.22,kind:5})}
+    }else if(d.k==='r'&&vec(d.a)&&vec(d.d)){if(ghosts.length<20)ghosts.push({id:String(d.id),p:d.a.slice(),d:d.d,life:4})}
+    else if(d.k==='b'&&vec(d.p)){
+      ghosts=ghosts.filter(g=>g.id!==String(d.id));
+      /* el cohete del acompañante no daña al vehículo en el que viaja */
+      const mine=d.r&&body.net&&body.net.id===d.r;blast(d.p,mine?body:null)}
+  }
+}
+const _cbShoot=shoot,_cbShots=stepShots;
+shoot=function(){
+  const n=tracers.length,r=shots.length,w=weapon;
+  _cbShoot();
+  if(!net.role||!foot)return;
+  const fresh=tracers.slice(n);
+  if(fresh.length)netOut({t:'fx',k:'t',w,a:netR(fresh[0].a),e:fresh.map(t=>netR(V.add(t.a,V.mul(t.d,t.l))))});
+  for(const s of shots.slice(r)){s.sid=net.myColor+'-'+(++shotSeq);s.rideId=ride?.id;netOut({t:'fx',k:'r',id:s.sid,a:netR(s.p),d:netR(s.d,3)})}
+};
+stepShots=function(dt){
+  const flying=shots.slice();_cbShots(dt);
+  for(const s of flying)if(s.done&&s.sid)netOut({t:'fx',k:'b',id:s.sid,p:netR(s.p.map((x,i)=>x+s.d[i]*.5)),r:s.rideId});
+  for(const g of ghosts){g.life-=dt;g.p=V.add(g.p,V.mul(g.d,55*dt));if(puffs.length<400)puffs.push({p:g.p.slice(),v:[0,.5,0],age:.1,life:.6,size:.25,kind:0})}
+  ghosts=ghosts.filter(g=>g.life>0);
+};
+const _cbCarState=netCarState,_cbMyState=netMyState,_cbRecv=netReceive,_cbUpdate=netCarsUpdate,_cbInterp=netInterpolate;
+netCarState=function(b,idx,driving){const o=_cbCarState(b,idx,driving);if(b.crit&&!b.dead)o.cr=1;return o};
+netMyState=function(){const m=_cbMyState();if(ride)m.r=ride.id;if(knockT>0)m.k=+knockT.toFixed(1);return m};
+netCarsUpdate=function(p,a,c,t,dt){_cbUpdate(p,a,c,t,dt);for(const last of p.buf[p.buf.length-1].v){const car=p.cars.get(last.n);if(car)car.crit=!!last.cr}};
+netInterpolate=function(p,dt){
+  _cbInterp(p,dt);
+  const s=p.buf[p.buf.length-1];if(!s)return;
+  p.knocked=typeof s.k==='number'?s.k:0;
+  /* el acompañante va pegado al vehículo que se ve en esta pantalla, sin atrasarse */
+  if(p.onFoot&&p.pos&&typeof s.r==='string'){const car=carById(s.r);
+    if(car){const b=car.body,y=yawOf(b.q);p.pos=seatPos(b,Math.sin(p.yaw-y)>0?1:-1);p.amp=0;p.walk=0}}
+};
+
+/* =================== 5. Bucle y pantalla =================== */
+const _cbStep=step,_cbDraw=accionDraw;
+step=function(dt){
+  _cbStep(dt);
+  if(ride&&!foot)ride=null;
+  if(!foot)knockT=0;
+  if(!ev){critSync();if(!menu){critCrashes();critFire(dt)}}
+  if(!body.dead&&body.crit&&!foot)$('dmg').textContent='🔥 ¡CRÍTICO! Un golpe más y explota';
+  if(foot&&!menu){
+    if(ride){$('bUse').textContent='🚪 Bajar';$('bUse').style.opacity=1}
+    else if(seatCar()){$('bUse').textContent='💺 Acompañar';$('bUse').style.opacity=1}}
+};
+accionDraw=function(out,cx,cz){
+  _cbDraw(out,cx,cz);
+  for(const g of ghosts)out.push({m:AM.rocket,t:M.trs(g.p,Q.mul(Q.axis(0,1,0,Math.atan2(g.d[0],g.d[2])),Q.axis(1,0,0,-Math.asin(clamp(g.d[1],-1,1))))),tint:PAINT});
+};
+{
+  const f=document.createElement('div');f.id='flash';
+  f.style.cssText='position:fixed;inset:0;pointer-events:none;opacity:0;z-index:2;background:radial-gradient(circle,#fff6d0,#ff8a20 60%,#ff3c0000)';
+  document.body.appendChild(f);
+}
 </script>
 </body>
 </html>
